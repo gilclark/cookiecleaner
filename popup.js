@@ -1,5 +1,6 @@
-document.getElementById("clearCookies").addEventListener("click", () => {
-  chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+document.getElementById("clearCookies").addEventListener("click", async () => {
+  try {
+    const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
     const tab = tabs[0];
     if (!tab || !tab.url) return;
 
@@ -17,60 +18,73 @@ document.getElementById("clearCookies").addEventListener("click", () => {
     }
 
     // Function to try deleting a cookie using both HTTP and HTTPS
-    function tryRemoveCookie(cookie) {
+    async function tryRemoveCookie(cookie) {
       const baseDomain = cookie.domain.startsWith(".") ? cookie.domain.slice(1) : cookie.domain;
       const schemes = ["http", "https"];
 
-      schemes.forEach((scheme) => {
+      const removePromises = schemes.map(async (scheme) => {
         const cookieUrl = `${scheme}://${baseDomain}${cookie.path}`;
-        chrome.cookies.remove({
-          url: cookieUrl,
-          name: cookie.name,
-          storeId: cookie.storeId
-        }, (details) => {
-          if (chrome.runtime.lastError) {
-            console.warn(`❌ ${cookie.name} @ ${cookieUrl}: ${chrome.runtime.lastError.message}`);
-          } else if (details) {
+        try {
+          const details = await chrome.cookies.remove({
+            url: cookieUrl,
+            name: cookie.name,
+            storeId: cookie.storeId
+          });
+          if (details) {
             console.log(`✅ Deleted: ${cookie.name} @ ${cookieUrl}`);
           } else {
             console.warn(`⚠️ Not found: ${cookie.name} @ ${cookieUrl}`);
           }
-        });
+        } catch (error) {
+          console.warn(`❌ ${cookie.name} @ ${cookieUrl}: ${error.message}`);
+        }
       });
+
+      await Promise.all(removePromises);
     }
 
     // Query and attempt to remove cookies for each candidate domain
-    domainsToCheck.forEach((domainToSearch) => {
-      chrome.cookies.getAll({ domain: domainToSearch }, (cookies) => {
+    const fetchPromises = Array.from(domainsToCheck).map(async (domainToSearch) => {
+      try {
+        const cookies = await chrome.cookies.getAll({ domain: domainToSearch });
         if (cookies.length > 0) {
           console.log(`Found ${cookies.length} cookies for domain ${domainToSearch}`);
         }
-
-        cookies.forEach((cookie) => {
-          tryRemoveCookie(cookie);
-        });
-      });
+        const removePromises = cookies.map((cookie) => tryRemoveCookie(cookie));
+        await Promise.all(removePromises);
+      } catch (error) {
+        console.warn(`Could not get cookies for ${domainToSearch}: ${error.message}`);
+      }
     });
 
-    setTimeout(() => {
-      alert(`Cookie deletion requested for ${hostname}. Check console for details.`);
-    }, 500);
-  });
+    await Promise.all(fetchPromises);
+
+    alert(`Cookie deletion requested for ${hostname}. Check console for details.`);
+    chrome.tabs.reload(tab.id);
+  } catch (error) {
+    console.error("Error clearing cookies:", error);
+    alert("Could not clear cookies: " + error.message);
+  }
 });
 
-// Clear localStorage
-document.getElementById("clearStorage").addEventListener("click", () => {
-  chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+// Clear localStorage and sessionStorage
+document.getElementById("clearStorage").addEventListener("click", async () => {
+  try {
+    const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
     const tab = tabs[0];
     if (!tab?.id) return;
 
-    chrome.scripting.executeScript({
+    await chrome.scripting.executeScript({
       target: { tabId: tab.id },
       func: () => {
         localStorage.clear();
-        alert("localStorage cleared for " + location.origin);
-        console.log("localStorage cleared");
+        sessionStorage.clear();
+        alert("localStorage and sessionStorage cleared for " + location.origin);
+        location.reload();
       }
     });
-  });
+  } catch (error) {
+    console.error("Failed to clear storage:", error);
+    alert("Cannot clear storage on this page: " + error.message);
+  }
 });
